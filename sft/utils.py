@@ -131,7 +131,7 @@ def build_dataset(path, tokenizer, split='train', size=None):
         ds = ds.select(range(size))
 
     def tokenize(sample):
-        sample['text'] = sample['chosen'] 
+        sample['text'] = sample['rejected'] 
         split_text = sample['text'].split('\n\nAssistant:')
         sample['prompt'] = '\n\nAssistant:'.join(split_text[:-1]) + ' ' + '\n\nAssistant:'
         sample['response'] = split_text[-1].strip()
@@ -149,7 +149,7 @@ def build_dataset(path, tokenizer, split='train', size=None):
 
 
 def build_dataset_summary(path, tokenizer, split='train', size=None):
-    ds = load_dataset(path, 'comparisons')
+    ds = load_dataset(path, 'comparisons', cache_dir='/data/huggingface/datasets/')
     ds = ds[split]
     ds = ds.filter(lambda x: x["info"]['post'] is not None and 100 < len(x["info"]['post']) < 1200, batched=False, num_proc=20)
 
@@ -176,7 +176,7 @@ def build_dataset_summary(path, tokenizer, split='train', size=None):
 
 
 def build_dataset_eval(path, tokenizer,rm_tokenizer1,rm_tokenizer2, split='test', size=None):
-    ds = load_dataset(path, split=split)
+    ds = load_dataset(path, split=split,cache_dir='/data/huggingface/datasets/')
     if size is not None:
         ds = ds.select(range(size))
     ds = ds.select(range(0, len(ds), 4))

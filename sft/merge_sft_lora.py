@@ -14,9 +14,9 @@ tqdm.pandas()
 
 @dataclass
 class ScriptArguments:
-    save_directory: Optional[str] = field(default='./logs_trl/')
-    base_model_name: Optional[str] = field(default='meta-llama/Llama-2-7b-hf', metadata={"help": "local path to the base model or the huggingface id"})
-    lora_name: Optional[str] = field(default='', metadata={"help": "local path to the lora model"})
+    save_directory: Optional[str] = field(default='./save/sft-v2')
+    base_model_name: Optional[str] = field(default='/data/huggingface/models/shakechen/Llama-2-7b-hf', metadata={"help": "local path to the base model or the huggingface id"})
+    lora_name: Optional[str] = field(default='logs_trl/assistant_sft_all_bs4_lora64/model', metadata={"help": "local path to the lora model"})
 
 parser = HfArgumentParser(ScriptArguments)
 script_args = parser.parse_args_into_dataclasses()[0]

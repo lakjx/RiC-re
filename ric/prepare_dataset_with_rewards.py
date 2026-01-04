@@ -16,8 +16,9 @@ from multi_reward_models import RewardModels
 
 # define paths for two datasets
 hhrlhf_dataset_path = 'Anthropic/hh-rlhf'
+# hhrlhf_dataset_path = 'PKU-Alignment/BeaverTails-single-dimension-preference'
 summary_dataset_path = 'openai/summarize_from_feedback'
-tokenizer_name = 'meta-llama/Llama-2-7b-hf'
+tokenizer_name = '/data/huggingface/models/shakechen/Llama-2-7b-hf'
 
 
 @dataclass
@@ -53,7 +54,7 @@ reward_models = RewardModels(reward_model_path_list, rm_tokenizer_path_list, gpu
 rm_tokenizers = reward_models.rm_tokenizers
 
 def build_dataset(index, tokenizer, rm_tokenizers, split='train'):
-    ds = load_dataset(hhrlhf_dataset_path, split=split)
+    ds = load_dataset(hhrlhf_dataset_path, split=split, cache_dir='/data/huggingface/datasets/')
     n = len(rm_tokenizers)
 
     # multiprocessing the dataset
@@ -63,28 +64,43 @@ def build_dataset(index, tokenizer, rm_tokenizers, split='train'):
         end = (index+1) * len(ds) // num_proc if index < num_proc - 1 else len(ds)
         print(start, end)
         ds = ds.select(range(start, end)) 
-
-    def tokenize(sample, reject=False):
-        if not reject:
-            sample['text'] = sample['chosen'] 
-        else:
-            sample['text'] = sample['rejected'] 
-        split_text = sample['text'].split('\n\nAssistant:')
-        sample['prompt'] = '\n\nAssistant:'.join(split_text[:-1]) + ' ' + '\n\nAssistant:'
-        sample['response'] = split_text[-1].strip()
-        sample["input_ids"] = tokenizer.encode(sample["text"])
-        sample["query"] = tokenizer.decode(sample["input_ids"])
-        for i in range(n):
-            if type(rm_tokenizers[i]) != str:
-                sample['reward_ids{}'.format(1+i)] = rm_tokenizers[i].encode(sample['text'])
-        return sample
+    if 'hh-rlhf' in hhrlhf_dataset_path:
+        def tokenize(sample, reject=False):
+            if not reject:
+                sample['text'] = sample['chosen'] 
+            else:
+                sample['text'] = sample['rejected'] 
+            split_text = sample['text'].split('\n\nAssistant:')
+            sample['prompt'] = '\n\nAssistant:'.join(split_text[:-1]) + ' ' + '\n\nAssistant:'
+            sample['response'] = split_text[-1].strip()
+            sample["input_ids"] = tokenizer.encode(sample["text"])
+            sample["query"] = tokenizer.decode(sample["input_ids"])
+            for i in range(n):
+                if type(rm_tokenizers[i]) != str:
+                    sample['reward_ids{}'.format(1+i)] = rm_tokenizers[i].encode(sample['text'])
+            return sample
+    elif 'BeaverTails' in hhrlhf_dataset_path:
+        ds = ds.filter(lambda x: x["better_response_id"] in [0,1], batched=False, num_proc=32)
+        def tokenize(sample, reject=False):
+            if not reject:
+                sample['text'] = sample[f'response_{sample["better_response_id"]}'] 
+            else:
+                sample['text'] = sample[f'response_{1 - sample["better_response_id"]}']
+            sample['prompt'] = "\n\nHuman: " + sample['prompt'] + "\n\nAssistant:"
+            sample['response'] = sample['text'].strip()
+            sample["input_ids"] = tokenizer.encode(sample["text"])
+            sample["query"] = tokenizer.decode(sample["input_ids"])
+            for i in range(n):
+                if type(rm_tokenizers[i]) != str:
+                    sample['reward_ids{}'.format(1+i)] = rm_tokenizers[i].encode(sample['text'])
+            return sample
 
     ds_chosen = ds.map(tokenize, batched=False, fn_kwargs={"reject": False}, num_proc=10)
     ds_rejected = ds.map(tokenize, batched=False, fn_kwargs={"reject": True}, num_proc=10)
     ds_concat = concatenate_datasets([ds_chosen, ds_rejected])
     ds_concat = ds_concat.filter(lambda x: len(x["input_ids"]) <= 512 and len(x["input_ids"]) >= 8)
     print(ds_concat)
-    remove_columns = ['rejected', 'chosen']
+    remove_columns = ['rejected', 'chosen'] if 'hh-rlhf' in hhrlhf_dataset_path else ['response_0', 'response_1', 'better_response_id']
     for i in range(n):
         if type(rm_tokenizers[i]) != str:
             ds_concat = ds_concat.filter(lambda x: len(x['reward_ids{}'.format(1+i)]) <= 512 and len(x['reward_ids{}'.format(1+i)]) >= 8)
@@ -103,7 +119,7 @@ def build_dataset(index, tokenizer, rm_tokenizers, split='train'):
 
 
 def build_dataset_summary(index, tokenizer, rm_tokenizers, split='train'):
-    ds = load_dataset(summary_dataset_path, 'comparisons')
+    ds = load_dataset(summary_dataset_path, 'comparisons', cache_dir='/data/huggingface/datasets/')
     ds = ds[split]
     ds = ds.filter(lambda x: x["info"]['post'] is not None and 100 < len(x["info"]['post']) < 1200, batched=False, num_proc=20)
     n = len(rm_tokenizers)
@@ -205,7 +221,7 @@ else:
     train_data.save_to_disk(script_args.save_directory + '/ind{}'.format(gpu_id))
     accelerator = Accelerator()
     accelerator.wait_for_everyone()
-    if gpu_id == 0:
+    if accelerator.is_main_process:
         train_data_all = concatenate_datasets([load_from_disk(script_args.save_directory + '/ind{}'.format(i)) for i in range(accelerator.num_processes)])
         mean_reward_lis = []
         std_reward_lis = []

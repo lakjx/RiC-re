@@ -13,8 +13,9 @@ from utils import print_trainable_parameters, load_main_tokenizer, Instructions,
 from multi_reward_models import RewardModels
 tqdm.pandas()
 from peft import LoraConfig
+import matplotlib
 import matplotlib.pyplot as plt
-
+matplotlib.use('Agg')
 # define paths for two datasets
 hhrlhf_dataset_path = 'Anthropic/hh-rlhf'
 summary_dataset_path = 'openai/summarize_from_feedback'
@@ -23,21 +24,22 @@ summary_dataset_path = 'openai/summarize_from_feedback'
 class ScriptArguments:
     log_with: Optional[str] = field(default='wandb', metadata={"help": "use 'wandb' to log with wandb"})
     disable_wandb: Optional[str] = field(default=False, metadata={'help': 'Whether to disable wandb or not.'})
-    save_directory: Optional[str] = field(default='./logs_ppo_summary/')
+    save_directory: Optional[str] = field(default='./logs_ppo')
     epochs: Optional[int] = field(default=1, metadata={'help': "Number of training epoches"})
     learning_rate: Optional[float] = field(default=1e-5, metadata={"help": "the learning rate"})
     mini_batch_size: Optional[int] = field(default=1, metadata={"help": "the PPO minibatch size"})
-    batch_size: Optional[int] = field(default=64, metadata={"help": "the batch size"})
+    batch_size: Optional[int] = field(default=128, metadata={"help": "the batch size"})
     load_in_8bit: Optional[bool] = field(default=True, metadata={"help": "loading model in 8 bit or bfloat16"})
     gradient_accumulation_steps: Optional[int] = field(default=1, metadata={"help": "the number of gradient accumulation steps"})
     early_stopping: Optional[bool] = field(default=True, metadata={"help": "whether to early stop"})
     target: Optional[float] = field(default=3, metadata={"help": "target kl divergence of adaptive control"})
     init_kl_coef: Optional[float] = field(default=0.2,metadata={"help": "Initial KL penalty coefficient (used for adaptive and linear control)"},)
     max_grad_norm: Optional[float] = field(default=0.5, metadata={"help": "Maximum gradient norm for gradient clipping"})
-    wandb_name: Optional[str] = field(default='ppo_llamma2_klreg0.2_summary_faithfulrm', metadata={"help": "Name for this experiment"})
-    exp_type: Optional[str] = field(default='summary', metadata={"help": "exp type: 'assistant" or 'summary'}) 
-    base_model_name: Optional[str] = field(default='./merged_sft_summary', metadata={'help':"the path to the sft model; need to merge if using lora"})
-    reward_name: Optional[str] = field(default='faithful')
+    wandb_name: Optional[str] = field(default='ppo_llamma2_assistant_helpful', metadata={"help": "Name for this experiment"})
+    exp_type: Optional[str] = field(default='assistant', metadata={"help": "exp type: 'assistant" or 'summary'}) 
+    base_model_name: Optional[str] = field(default='save/sft-checkpoint-20000', metadata={'help':"the path to the sft model; need to merge if using lora"})
+    reward_name: Optional[str] = field(default='helpful')
+    dataset_path: Optional[str] = field(default='Anthropic/hh-rlhf', metadata={"help": "path to the dataset"})
 
 parser = HfArgumentParser(ScriptArguments)
 script_args = parser.parse_args_into_dataclasses()[0]
@@ -108,7 +110,7 @@ lora_config = LoraConfig(
 
 tokenizer = load_main_tokenizer(tokenier_name)
 if exp_type == 'assistant':
-    dataset = build_dataset(hhrlhf_dataset_path, tokenizer, rm_tokenizer, split='train')
+    dataset = build_dataset(script_args.dataset_path, tokenizer, rm_tokenizer, split='train')
     instructions = Instructions()
 else:
     dataset = build_dataset_summary(summary_dataset_path, tokenizer, rm_tokenizer, split='train')

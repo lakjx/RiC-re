@@ -211,25 +211,37 @@ def build_dataset_with_preference_n(path, tokenizer, rm_tokenizers, preference, 
     ds = ds.select(range(0, len(ds), 4))
     n = len(rm_tokenizers)
     instructions = Instructions_n(n)
-
-    def tokenize(sample, reject=False):
-        if not reject:
-            sample['text'] = sample['chosen'] 
-        else:
-            sample['text'] = sample['rejected'] 
-        split_text = sample['text'].split('\n\nAssistant:')
-        sample['prompt'] = '\n\nAssistant:'.join(split_text[:-1]) + ' ' + '\n\nAssistant:'
-        sample['response'] = split_text[-1].strip()
-        sample["input_ids"] = tokenizer.encode(sample["text"])
-        sample["query"] = tokenizer.decode(sample["input_ids"])
-        for i in range(n):
-            if type(rm_tokenizers[i]) != str:
-                sample['reward_ids{}'.format(1+i)] = rm_tokenizers[i].encode(sample['text'])
-        return sample
-
+    if 'hh-rlhf' in path:
+        remove_columns = ['rejected', 'chosen']
+        def tokenize(sample, reject=False):
+            if not reject:
+                sample['text'] = sample['chosen'] 
+            else:
+                sample['text'] = sample['rejected'] 
+            split_text = sample['text'].split('\n\nAssistant:')
+            sample['prompt'] = '\n\nAssistant:'.join(split_text[:-1]) + ' ' + '\n\nAssistant:'
+            sample['response'] = split_text[-1].strip()
+            sample["input_ids"] = tokenizer.encode(sample["text"])
+            sample["query"] = tokenizer.decode(sample["input_ids"])
+            for i in range(n):
+                if type(rm_tokenizers[i]) != str:
+                    sample['reward_ids{}'.format(1+i)] = rm_tokenizers[i].encode(sample['text'])
+            return sample
+    elif 'BeaverTails' in path:
+        remove_columns = ['response_0', 'response_1', 'better_response_id']
+        def tokenize(sample, reject=False):
+            sample['text'] = sample['prompt']
+            sample['prompt'] = "\n\nHuman: " + sample['text'] + "\n\nAssistant:"
+            sample['response'] = sample[f'response_{0 if not reject else 1}'].strip()
+            sample["input_ids"] = tokenizer.encode(sample["text"])
+            sample["query"] = tokenizer.decode(sample["input_ids"])
+            for i in range(n):
+                if type(rm_tokenizers[i]) != str:
+                    sample['reward_ids{}'.format(1+i)] = rm_tokenizers[i].encode(sample['text'])
+            return sample
     ds = ds.map(tokenize, batched=False, fn_kwargs={"reject": False}, num_proc=20)
     ds = ds.filter(lambda x: len(x["input_ids"]) <= 512 and len(x["input_ids"]) >= 8)
-    remove_columns = ['rejected', 'chosen']
+    
     for i in range(n):
         if type(rm_tokenizers[i]) != str:
             ds = ds.filter(lambda x: len(x['reward_ids{}'.format(1+i)]) <= 512 and len(x['reward_ids{}'.format(1+i)]) >= 8)
@@ -320,7 +332,7 @@ def build_summary_dataset_with_preference_n(path, tokenizer, rm_tokenizers, pref
 
 
 def build_dataset(data_path, tokenizer, reward_model_list, rm_tokenizer, split='train', size=None):
-    ds = load_dataset(data_path, split=split)
+    ds = load_dataset(data_path, split=split,cache_dir='/data/huggingface/datasets/')
     if size is not None:
         ds = ds.shuffle()
         ds = ds.select(range(size))
@@ -397,6 +409,8 @@ def load_reward_model(reward_peft_path, gpu_id):
                     reward_peft_path,
                     num_labels=num_labels, torch_dtype=torch.bfloat16,
                     device_map=gpu_id,
+                    cache_dir='/data/huggingface/models',  # 指定缓存路径
+                    local_files_only=True  # 仅使用本地文件
                     )
     if check_lora_in_model_path(reward_model, reward_peft_path):
         reward_model = PeftModel.from_pretrained(reward_model, reward_peft_path)
@@ -411,7 +425,11 @@ def load_main_tokenizer(tokenier_name):
     DEFAULT_BOS_TOKEN = "<s>" 
     DEFAULT_UNK_TOKEN = "<unk>" 
 
-    tokenizer = AutoTokenizer.from_pretrained(tokenier_name, use_fast = False)
+    tokenizer = AutoTokenizer.from_pretrained(
+        tokenier_name, use_fast = False,
+        cache_dir='/data/huggingface/models',  # 指定缓存路径
+        local_files_only=True
+    )
     tokenizer.add_special_tokens(
         {
             "eos_token": DEFAULT_EOS_TOKEN,

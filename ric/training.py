@@ -31,7 +31,8 @@ def train_model(
     set_seed(8888 + iter)
     print('base model: ', base_model_name)
     training_args = TrainingArguments(
-            max_steps=training_steps,
+            # max_steps=training_steps,
+            num_train_epochs=1,
             output_dir=os.path.join(args.save_directory, args.wandb_name),
             dataloader_drop_last=True,
             eval_steps=training_steps*2, # do not evaluate during training
@@ -48,16 +49,16 @@ def train_model(
             weight_decay=0.01,
             bf16=True if args.bf16 else False,
             run_name=args.wandb_name,
-            report_to='none',
+            report_to='wandb',
             ddp_find_unused_parameters=False,
         )
     
     # # save training args
     save_configs(training_args, save_path)
-    accelerator = Accelerator()
-    process_id = Accelerator().local_process_index 
-    gpu_id = process_id
-    print('process: {}, model gpu id: {}'.format(process_id, gpu_id))
+    # accelerator = Accelerator()
+    # process_id = Accelerator().local_process_index 
+    # gpu_id = process_id
+    # print('process: {}, model gpu id: {}'.format(process_id, gpu_id))
 
     lora_config = LoraConfig(
         r=64, 
@@ -82,11 +83,15 @@ def train_model(
         if args.load_in_8bit:
             model = AutoModelForCausalLM.from_pretrained(
                 base_model_name, 
-                load_in_8bit=True, device_map=gpu_id)
+                load_in_8bit=True, 
+                # device_map=gpu_id
+                )
         else: # load in bf 16
             model = AutoModelForCausalLM.from_pretrained(
                 base_model_name, 
-                torch_dtype=torch.bfloat16, device_map=gpu_id)
+                torch_dtype=torch.bfloat16, 
+                # device_map=gpu_id
+                )
 
         model.resize_token_embeddings(len(tokenizer))
         if peft_name is not None:
@@ -111,12 +116,12 @@ def train_model(
             data_collator=collator,
         )
         trainer.train()
-        if process_id == 0:
-            print("Saving last checkpoint of the model")
-            trainer.model.save_pretrained(save_path)
-            tokenizer.save_pretrained(save_path)
+        # if process_id == 0:
+        #     print("Saving last checkpoint of the model")
+        #     trainer.model.save_pretrained(save_path)
+        #     tokenizer.save_pretrained(save_path)
     
     # wait for the main process
-    accelerator.wait_for_everyone()
+    # accelerator.wait_for_everyone()
     return train_dataset
 

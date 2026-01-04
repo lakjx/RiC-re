@@ -1,4 +1,5 @@
 import os
+os.environ['WANDB_API_KEY'] = '8d8f8901af79a9aeecbd7ffcae2c8977018d0be0'
 import copy
 from dataclasses import dataclass, field
 from typing import Optional
@@ -10,7 +11,8 @@ from generation import generate_data
 from transformers import HfArgumentParser
 
 # define paths for two datasets
-hhrlhf_dataset_path = 'Anthropic/hh-rlhf'
+# hhrlhf_dataset_path = 'Anthropic/hh-rlhf'
+hhrlhf_dataset_path = 'PKU-Alignment/BeaverTails-single-dimension-preference'
 summary_dataset_path = 'openai/summarize_from_feedback'
 
 @dataclass
@@ -33,7 +35,7 @@ class ScriptArguments:
                                  metadata={"help": "if True, training with bfloat16 (not supported by V100, but for A100, A40, A6000), otherwise we use fp32"}
                                  )
     wandb_name: Optional[str] = field(default='ric_assistant_harmlesshelpful_offline20000_lr1e-4', metadata={"help": "Name for this experiment"})
-    base_model_name: Optional[str] = field(default='meta-llama/Llama-2-7b-hf', metadata={"help": "local path to the base model or the huggingface id"})
+    base_model_name: Optional[str] = field(default='/data/huggingface/models/shakechen/Llama-2-7b-hf', metadata={"help": "local path to the base model or the huggingface id"})
     peft_name: Optional[str] = field(default='', metadata={"help": "local path to the peft model"})
     reward_names:Optional[str] = field(default='harmless,helpful') 
     train_dataset_path: Optional[str] = field(default='./datasets/all_full_train_harmhelp.hf')

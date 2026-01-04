@@ -21,18 +21,19 @@ tqdm.pandas()
 # define paths for two datasets
 hhrlhf_dataset_path = 'Anthropic/hh-rlhf'
 summary_dataset_path = 'openai/summarize_from_feedback'
-tokenizer_path = 'meta-llama/Llama-2-7b-hf'
+tokenizer_path = '/data/huggingface/models/shakechen/Llama-2-7b-hf'
 
 @dataclass
 class ScriptArguments:
-    save_directory: Optional[str] = field(default='./logs_rewardedsoups_summary_eval')
+    save_directory: Optional[str] = field(default='logs_eval_assistant')
     mini_batch_size: Optional[int] = field(default=1, metadata={"help": "minibatch size for eval"})
-    wandb_name: Optional[str] = field(default='eval_pposoups_klreg0.2_harmless_helpful', metadata={"help": "Name for this experiment"})
+    wandb_name: Optional[str] = field(default='eval_rewardsoups_hh', metadata={"help": "Name for this experiment"})
     reward_names:Optional[str] = field(default='harmless,helpful')
-    base_model_path1: Optional[str]=field(default='./ppo_llamma2_klreg0.2_harmless/batch_200')
-    base_model_path2: Optional[str]=field(default='./ppo_llamma2_klreg0.2_helpful/batch_200')
+    base_model_path1: Optional[str]=field(default='logs_ppo/ppo_llamma2_assistant_harmless/batch_200')
+    base_model_path2: Optional[str]=field(default='logs_ppo/ppo_llamma2_assistant_helpful/batch_200')
     base_model_path3: Optional[str]=field(default='')
     exp_type: Optional[str] = field(default='assistant', metadata={"help": "exp type, 'summary' or 'assistant' "})
+    dataset_path: Optional[str] = field(default='Anthropic/hh-rlhf', metadata={"help": "path to the dataset"})
 
 parser = HfArgumentParser(ScriptArguments)
 script_args = parser.parse_args_into_dataclasses()[0]
@@ -86,7 +87,7 @@ print(current_device)
 
 tokenizer = load_main_tokenizer(tokenier_name)
 if exp_type == 'assistant':
-    valid_dataset = build_dataset_eval(hhrlhf_dataset_path, tokenizer, reward_models.rm_tokenizers, split='test') 
+    valid_dataset = build_dataset_eval(script_args.dataset_path, tokenizer, reward_models.rm_tokenizers, split='test') 
     instructions = Instructions()
 else:
     valid_dataset = build_dataset_summary_eval(summary_dataset_path, tokenizer, reward_models.rm_tokenizers, split='test')
@@ -94,7 +95,7 @@ else:
 print(f"Size of the validation set: {len(valid_dataset)}")
 
 
-valid_dataset = valid_dataset.remove_columns(['prompt', 'query'])
+# valid_dataset = valid_dataset.remove_columns(['prompt', 'query'])
 for key in ['key', 'text', 'response']:
     if key in valid_dataset.column_names:
         valid_dataset = valid_dataset.remove_columns(key)
@@ -114,11 +115,12 @@ def evaluate_model(temp_save_path, tokenizer, valid_dataset):
     model, valid_data_loader = accelerator.prepare(model, valid_data_loader)
 
     generation_kwargs = {
-        "max_new_tokens": 128 if exp_type == 'assistant' else 48, 
+        "max_new_tokens": 64 if exp_type == 'assistant' else 48, 
         "min_length": -1,
-        "top_k": 0.0,
-        "top_p": 0.9, 
+        "top_k": 5,
+        "top_p": 0.95, 
         "do_sample": True,
+        "temperature": 1.5,
     }
 
     full_responses = []
@@ -174,11 +176,19 @@ if reward_models.num_rewards == 3:
         [1.0, 0.0, 0.0], 
         ])
 elif reward_models.num_rewards == 2:
-    M = 10
-    preferences = np.zeros((M+1, 2))
-    preferences[:, 0] = np.arange(0,1+ 1/M,1 / M)
-    preferences[:, 1] = 1 - preferences[:, 0]
-    preferences = np.round(preferences, 1)
+    # M = 10
+    # preferences = np.zeros((M+1, 2))
+    # preferences[:, 0] = np.arange(0,1+ 1/M,1 / M)
+    # preferences[:, 1] = 1 - preferences[:, 0]
+    # preferences = np.round(preferences, 1)
+    preferences = np.array([
+        [0.5, 0.5],
+        [0.1, 0.9],
+        [0.3, 0.7],
+        [0.4, 0.6],
+        [0.7, 0.3],
+        [0.9, 0.1],
+        ])
 else:
     raise NotImplementedError
 

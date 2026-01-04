@@ -28,9 +28,10 @@ class ScriptArguments:
     save_directory: Optional[str] = field(default='./logs_trl_eval/')
     wandb_name: Optional[str] = field(default='test', metadata={"help": "Name for this experiment"})
     reward_names:Optional[str] = field(default='harmless,helpful') 
-    base_model_name: Optional[str] = field(default='meta-llama/Llama-2-7b-hf', metadata={"help": "local path to the base model or the huggingface id"})
+    base_model_name: Optional[str] = field(default='save/sft-v2', metadata={"help": "local path to the base model or the huggingface id"})
     reward_stats_path: Optional[str] = field(default='')
     exp_type: Optional[str] = field(default='assistant', metadata={"help": "exp type, 'summary' or 'assistant' "})
+    dataset_path: Optional[str] = field(default='Anthropic/hh-rlhf', metadata={"help": "path to the dataset"})
 
 
 parser = HfArgumentParser(ScriptArguments)
@@ -109,13 +110,22 @@ tokenizer.padding_side = "left"
 
 ## preference list
 if reward_models.num_rewards == 2:
-    N = script_args.num_prefer_points
-    preferences = np.zeros((N+1, 2))
-    preferences[:, 0] = np.arange(0,1 + 1/N, 1/N)
-    preferences[:, 1] = 1 - preferences[:, 0]
-    preferences = np.round(preferences, 1)
+    # N = script_args.num_prefer_points
+    # preferences = np.zeros((N+1, 2))
+    # preferences[:, 0] = np.arange(0,1 + 1/N, 1/N)
+    # preferences[:, 1] = 1 - preferences[:, 0]
+    # preferences = np.round(preferences, 1)
+    preferences = np.array([
+        [0.5, 0.5],
+        [0.1, 0.9],
+        [0.3, 0.7],
+        [0.4, 0.6],
+        [0.7, 0.3],
+        [0.9, 0.1],
+        ])
 elif reward_models.num_rewards == 3:
     preferences = np.array([
+        [0.33, 0.33, 0.33],
         [0.0, 0.0, 1.0],
         [0.0, 1.0, 0.0],
         [0.1, 0.1, 0.8],
@@ -123,7 +133,6 @@ elif reward_models.num_rewards == 3:
         [0.2, 0.2, 0.6],
         [0.2, 0.4, 0.4],
         [0.2, 0.6, 0.2],
-        [0.33, 0.33, 0.33],
         [0.4, 0.4, 0.2],
         [0.4, 0.2, 0.4], 
         [0.6, 0.2, 0.2],
@@ -145,7 +154,7 @@ def evaluate_model(
     instructions, 
     gpu_id):
     if exp_type == 'assistant':
-        valid_dataset = build_dataset_with_preference_n(hhrlhf_dataset_path, tokenizer, rm_tokenizers, target_rewards, split='test') 
+        valid_dataset = build_dataset_with_preference_n(script_args.dataset_path, tokenizer, rm_tokenizers, target_rewards, split='test') 
     else:
         valid_dataset = build_summary_dataset_with_preference_n(summary_dataset_path, tokenizer, rm_tokenizers, target_rewards, split='test') 
     print(f"Size of the validation set: {len(valid_dataset)}")

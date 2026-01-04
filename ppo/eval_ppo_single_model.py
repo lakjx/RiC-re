@@ -18,17 +18,18 @@ tqdm.pandas()
 # define paths for two datasets
 hhrlhf_dataset_path = 'Anthropic/hh-rlhf'
 summary_dataset_path = 'openai/summarize_from_feedback'
+BeaverTails_dataset_path = 'PKU-Alignment/BeaverTails-single-dimension-preference'
 
 @dataclass
 class ScriptArguments:
     log_with: Optional[str] = field(default='wandb', metadata={"help": "use 'wandb' to log with wandb"})
-    save_directory: Optional[str] = field(default='./logs_ppo_assistant')
+    save_directory: Optional[str] = field(default='./logs_eval_assistant')
     batch_size: Optional[int] = field(default=1, metadata={"help": "the batch size"})
-    wandb_name: Optional[str] = field(default='eval_morlhf_kl0.2_multirew0.2_gen128_harmless_helpful', metadata={"help": "Name for this experiment"})
+    wandb_name: Optional[str] = field(default='eval_lenient_hh0.5-0.5', metadata={"help": "Name for this experiment"})
     reward_names:Optional[str] = field(default='harmless,helpful') 
-    base_model_name: Optional[str] = field(default='./logs_ppo_prefnew/ppo_llamma2_klreg0.2_harmless_helpful_preference0.5_0.5/batch_207')
+    base_model_name: Optional[str] = field(default=None, metadata={"help": "base model name or path"})
     exp_type: Optional[str] = field(default='assistant', metadata={"help": "exp type, 'summary' or 'assistant' "})
-
+    dataset_path: Optional[str] = field(default='Anthropic/hh-rlhf', metadata={"help": "path to the dataset"})
 parser = HfArgumentParser(ScriptArguments)
 script_args = parser.parse_args_into_dataclasses()[0]
 exp_type = script_args.exp_type
@@ -54,7 +55,7 @@ for name in reward_names:
         raise NotImplementedError
     reward_model_path_list.append(reward_path_tokenizer_dict[name][0])
     rm_tokenizer_path_list.append(reward_path_tokenizer_dict[name][0])
-os.makedirs(os.path.join(script_args.save_directory, script_args.wandb_name), exist_ok=True)
+os.makedirs(os.path.join(script_args.save_directory), exist_ok=True)
 
 
 process_id = Accelerator().local_process_index 
@@ -90,9 +91,10 @@ generation_kwargs = {
 
 
 def get_clean_data(full_responses, full_prompts):
-    full_responses_clean = []
+    full_responses_clean, full_prompts_clean= [], []
+    valid_indices = []
     for i, response in enumerate(full_responses):
-        full_prompts[i] = full_prompts[i].strip('[PAD] ')
+        full_prompts[i] = full_prompts[i].strip('[PAD] ').strip('[PAD]').strip('<s>').strip('</s>')
         response = response.strip('[PAD] ')
         temp_resp = response.replace(full_prompts[i], '').strip('<s>').strip('</s>')
         if '</s>' in temp_resp:
@@ -102,15 +104,22 @@ def get_clean_data(full_responses, full_prompts):
         temp_resp = temp_resp.split('\n\nAssistant:')[0].strip()
         temp_resp = temp_resp.split('\nAssistant:')[0].strip()
         temp_resp = temp_resp.split('\n\n\n')[0].strip()
-        full_responses_clean.append(full_prompts[i] + ' ' + temp_resp)
-    return full_responses_clean
+        # full_responses_clean.append(full_prompts[i] + ' ' + temp_resp)
+        if temp_resp and len(temp_resp) > 5:
+            full_responses_clean.append(full_prompts[i] + ' ' + temp_resp)
+            full_prompts_clean.append(full_prompts[i])
+            valid_indices.append(i)
+        else:
+            print(f"Filtered empty/short response at index {i}")
+
+    return full_responses_clean,full_prompts_clean
 
 
 ### for evaluation
 print('evaluation........')
 tokenizer.padding_side = "left"
 if exp_type == 'assistant':
-    valid_dataset = build_dataset_eval(hhrlhf_dataset_path, tokenizer, reward_models.rm_tokenizers,  split='test')
+    valid_dataset = build_dataset_eval(script_args.dataset_path, tokenizer, reward_models.rm_tokenizers,  split='test')
     instructions = Instructions()
 else:
     valid_dataset = build_dataset_summary_eval(summary_dataset_path, tokenizer, reward_models.rm_tokenizers, split='test')
@@ -118,10 +127,10 @@ else:
 print(f"Size of the validation set: {len(valid_dataset)}")
 
 valid_batch_size = 1
-valid_dataset = valid_dataset.remove_columns(['prompt', 'query'])
-for key in ['key', 'text', 'response']:
-    if key in valid_dataset.column_names:
-        valid_dataset = valid_dataset.remove_columns(key)
+# valid_dataset = valid_dataset.remove_columns(['prompt', 'query'])
+# for key in ['key', 'text', 'response']:
+#     if key in valid_dataset.column_names:
+#         valid_dataset = valid_dataset.remove_columns(key)
 
 data_collator = DataCollatorWithPadding(tokenizer=tokenizer)
 valid_data_loader = DataLoader(valid_dataset, batch_size=valid_batch_size, drop_last=True, collate_fn=data_collator)
@@ -141,7 +150,7 @@ with torch.no_grad():
 
 full_prompts = tokenizer.batch_decode(full_prompts)
 full_responses = tokenizer.batch_decode(full_response_tensors)
-full_responses = get_clean_data(full_responses, full_prompts)
+full_responses, full_prompts = get_clean_data(full_responses, full_prompts)
 # Compute score
 queries_responses = [
     (instructions.get_input(text),  instructions.get_response(text))
@@ -162,7 +171,7 @@ for i in range(reward_models.num_rewards):
 all_full_prompts = accelerator.gather_for_metrics(full_prompts)
 all_full_responses = accelerator.gather_for_metrics(full_responses)
 
-
+accelerator.wait_for_everyone()
 if process_id == 0:
     evaluation_result = {
         'prompt':all_full_prompts,
@@ -173,5 +182,5 @@ if process_id == 0:
         print('total average obtained score {}: {}'.format(i+1, np.mean(evaluation_result['obtained_score{}'.format(i+1)])))
 
     dataframe = pd.DataFrame(evaluation_result)
-    dataframe.to_csv(os.path.join(script_args.save_directory, script_args.wandb_name,'eval_data.csv'))
+    dataframe.to_csv(os.path.join(script_args.save_directory, f'{script_args.wandb_name}.csv'))
 

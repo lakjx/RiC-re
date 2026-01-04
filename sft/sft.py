@@ -21,15 +21,15 @@ summary_dataset_path = 'openai/summarize_from_feedback'
 
 @dataclass
 class ScriptArguments:
-    log_with: Optional[str] = field(default='wandb', metadata={"help": "use 'wandb' to log with wandb"})
+    log_with: Optional[str] = field(default='no', metadata={"help": "use 'wandb' to log with wandb"})
     save_directory: Optional[str] = field(default='./logs_trl/')
     learning_rate: Optional[float] = field(default=1.4e-4, metadata={"help": "the learning rate"})
-    batch_size: Optional[int] = field(default=1, metadata={"help": "the batch size"})
+    batch_size: Optional[int] = field(default=4, metadata={"help": "the batch size"})
     gradient_accumulation_steps: Optional[int] = field(default=1, metadata={"help": "the number of gradient accumulation steps"})
     load_in_8bit: Optional[bool] = field(default=True, metadata={"help": "loading model in 8 bit or bfloat16"})
-    wandb_name: Optional[str] = field(default='summary_sft_all_bs1_lora64', metadata={"help": "Name for this experiment"})
-    exp_type: Optional[str] = field(default='summary', metadata={"help": "exp type, 'summary' or 'assistant' "})
-    base_model_name: Optional[str] = field(default="meta-llama/Llama-2-7b-hf", metadata={"help": "local path to the base model or the huggingface id"})
+    wandb_name: Optional[str] = field(default='assistant_sft_all_bs4_lora64', metadata={"help": "Name for this experiment"})
+    exp_type: Optional[str] = field(default='assistant', metadata={"help": "exp type, 'summary' or 'assistant' "})
+    base_model_name: Optional[str] = field(default='/data/huggingface/models/shakechen/Llama-2-7b-hf', metadata={"help": "local path to the base model or the huggingface id"})
 
 parser = HfArgumentParser(ScriptArguments)
 script_args = parser.parse_args_into_dataclasses()[0]
@@ -38,13 +38,14 @@ base_model_name = script_args.base_model_name
 tokenier_name = base_model_name # we use the same tokenizer for the base model
 print('base model: ', base_model_name)
 os.makedirs(os.path.join(script_args.save_directory, script_args.wandb_name), exist_ok=True)
+os.environ["WANDB_API_KEY"] = "8d8f8901af79a9aeecbd7ffcae2c8977018d0be0"
 
 training_args = TrainingArguments(
-        max_steps=20000,  
+        max_steps=10000,  
         output_dir=os.path.join(script_args.save_directory, script_args.wandb_name),
         dataloader_drop_last=True,
         eval_steps=30000,
-        save_steps=10000,
+        save_steps=30000,
         logging_steps=10,
         save_strategy='steps',
         per_device_train_batch_size=script_args.batch_size,
@@ -56,7 +57,7 @@ training_args = TrainingArguments(
         gradient_checkpointing=False,
         weight_decay=0.01,
         run_name=script_args.wandb_name,
-        report_to='none',
+        report_to='wandb',
         ddp_find_unused_parameters=False,
     )
 
